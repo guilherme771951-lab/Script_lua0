@@ -1,0 +1,566 @@
+--[[
+    GH HUB - PAREDÃO DA SAUDADE
+    Script otimizado para Delta Executor
+    Desenvolvido com suporte à API nativa do Delta
+--]]
+
+-- ========================= CONFIGURAÇÕES INICIAIS =========================
+local player = game.Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local rootPart = character:WaitForChild("HumanoidRootPart")
+local userInputService = game:GetService("UserInputService")
+local runService = game:GetService("RunService")
+local tweenService = game:GetService("TweenService")
+local lighting = game:GetService("Lighting")
+local teleportService = game:GetService("TeleportService")
+local virtualInputManager = game:GetService("VirtualInputManager")
+
+-- Variáveis globais do script
+local ghHub = {
+    -- Configurações do Player
+    infiniteJump = false,
+    noClip = false,
+    fly = false,
+    speedEnabled = false,
+    speedValue = 50,
+    jumpPower = 50,
+    gravityEnabled = false,
+    gravityValue = 196.2,
+    
+    -- Configurações Visuais
+    espEnabled = false,
+    chamsEnabled = false,
+    fullbright = false,
+    zoomEnabled = false,
+    zoomValue = 10,
+    fovEnabled = false,
+    fovValue = 90,
+    
+    -- Configurações de Movimento
+    flySpeed = 50,
+    flyPart = nil,
+    flyConnection = nil,
+    noclipConnection = nil,
+    
+    -- Configurações de Farm/Automação
+    autoFarm = false,
+    autoCollect = false,
+    autoClick = false,
+    clickDelay = 0.1,
+    
+    -- Configurações de Teleporte
+    teleportPoints = {},
+    
+    -- Configurações de Segurança
+    antiAfk = false,
+    antiKick = false,
+    
+    -- Configurações de Interface
+    showFPS = false,
+    watermark = true,
+    
+    -- Configurações Gerais
+    saveSettings = false
+}
+
+-- ========================= FUNÇÕES AUXILIARES =========================
+
+-- Função para obter o personagem atualizado
+local function getCharacter()
+    if not player.Character or not player.Character.Parent then
+        player.CharacterAdded:Wait()
+    end
+    return player.Character
+end
+
+-- Anti AFK (evita ser desconectado por inatividade)
+local function startAntiAFK()
+    if ghHub.antiAfk then
+        local bb = game:GetService("VirtualUser")
+        bb:CaptureController()
+        bb:ClickButton2(Vector2.new())
+        task.wait(60)
+        startAntiAFK()
+    end
+end
+
+-- ========================= SISTEMA DE FLY =========================
+local function startFly()
+    if not ghHub.flyPart then
+        ghHub.flyPart = Instance.new("Part")
+        ghHub.flyPart.Size = Vector3.new(0.5, 0.5, 0.5)
+        ghHub.flyPart.Transparency = 1
+        ghHub.flyPart.CanCollide = false
+        ghHub.flyPart.Anchored = false
+        ghHub.flyPart.Parent = character
+    end
+    
+    local bodyGyro = Instance.new("BodyGyro")
+    local bodyVelocity = Instance.new("BodyVelocity")
+    bodyGyro.P = 9e4
+    bodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+    bodyGyro.CFrame = character.HumanoidRootPart.CFrame
+    bodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    bodyVelocity.Velocity = Vector3.new(0, 0, 0)
+    bodyGyro.Parent = ghHub.flyPart
+    bodyVelocity.Parent = ghHub.flyPart
+    
+    ghHub.flyConnection = runService.RenderStepped:Connect(function()
+        if not ghHub.fly then
+            bodyGyro:Destroy()
+            bodyVelocity:Destroy()
+            if ghHub.flyConnection then ghHub.flyConnection:Disconnect() end
+            return
+        end
+        
+        local camera = workspace.CurrentCamera
+        local direction = Vector3.new()
+        local forward = camera.CFrame.LookVector
+        local right = camera.CFrame.RightVector
+        
+        if userInputService:IsKeyDown(Enum.KeyCode.W) then direction = direction + forward end
+        if userInputService:IsKeyDown(Enum.KeyCode.S) then direction = direction - forward end
+        if userInputService:IsKeyDown(Enum.KeyCode.D) then direction = direction + right end
+        if userInputService:IsKeyDown(Enum.KeyCode.A) then direction = direction - right end
+        if userInputService:IsKeyDown(Enum.KeyCode.Space) then direction = direction + Vector3.new(0, 1, 0) end
+        if userInputService:IsKeyDown(Enum.KeyCode.LeftControl) then direction = direction - Vector3.new(0, 1, 0) end
+        
+        direction = direction.Unit
+        bodyVelocity.Velocity = direction * ghHub.flySpeed
+        bodyGyro.CFrame = camera.CFrame
+    end)
+end
+
+-- ========================= SISTEMA DE NOCLIP =========================
+local function startNoClip()
+    if ghHub.noclipConnection then ghHub.noclipConnection:Disconnect() end
+    ghHub.noclipConnection = runService.Stepped:Connect(function()
+        if not ghHub.noClip then
+            if ghHub.noclipConnection then ghHub.noclipConnection:Disconnect() end
+            return
+        end
+        if character and character:FindFirstChild("HumanoidRootPart") then
+            character.HumanoidRootPart.CanCollide = false
+        end
+        for _, part in pairs(character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end)
+end
+
+-- ========================= SISTEMA DE ESP =========================
+local espObjects = {}
+local function createESP(part, color)
+    if not ghHub.espEnabled then return end
+    local billboard = Instance.new("BillboardGui")
+    local textLabel = Instance.new("TextLabel")
+    billboard.Size = UDim2.new(0, 200, 0, 50)
+    billboard.StudsOffset = Vector3.new(0, 2, 0)
+    billboard.AlwaysOnTop = true
+    textLabel.Size = UDim2.new(1, 0, 1, 0)
+    textLabel.BackgroundTransparency = 1
+    textLabel.TextColor3 = color
+    textLabel.TextStrokeTransparency = 0
+    textLabel.Text = part.Name
+    textLabel.Parent = billboard
+    billboard.Parent = part
+    table.insert(espObjects, billboard)
+end
+
+local function startESP()
+    if ghHub.espConnection then ghHub.espConnection:Disconnect() end
+    ghHub.espConnection = runService.RenderStepped:Connect(function()
+        if not ghHub.espEnabled then
+            for _, obj in pairs(espObjects) do
+                if obj and obj.Parent then obj:Destroy() end
+            end
+            espObjects = {}
+            if ghHub.espConnection then ghHub.espConnection:Disconnect() end
+            return
+        end
+        for _, plr in pairs(game.Players:GetPlayers()) do
+            if plr ~= player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+                local part = plr.Character.HumanoidRootPart
+                local found = false
+                for _, obj in pairs(espObjects) do
+                    if obj and obj.Parent == part then found = true break end
+                end
+                if not found then
+                    createESP(part, plr.TeamColor and plr.TeamColor.Color or Color3.fromRGB(255, 0, 0))
+                end
+            end
+        end
+    end)
+end
+
+-- ========================= SISTEMA DE CHAMS =========================
+local chamsMaterials = {}
+local function startChams()
+    if ghHub.chamsConnection then ghHub.chamsConnection:Disconnect() end
+    ghHub.chamsConnection = runService.RenderStepped:Connect(function()
+        if not ghHub.chamsEnabled then
+            for _, material in pairs(chamsMaterials) do
+                if material and material.Parent then material:Destroy() end
+            end
+            chamsMaterials = {}
+            if ghHub.chamsConnection then ghHub.chamsConnection:Disconnect() end
+            return
+        end
+        for _, plr in pairs(game.Players:GetPlayers()) do
+            if plr ~= player and plr.Character then
+                for _, desc in pairs(plr.Character:GetDescendants()) do
+                    if desc:IsA("BasePart") and not chamsMaterials[desc] then
+                        local material = Instance.new("BoxHandleAdornment")
+                        material.Size = desc.Size
+                        material.CFrame = desc.CFrame
+                        material.Color3 = Color3.fromRGB(0, 255, 255)
+                        material.Transparency = 0.5
+                        material.AlwaysOnTop = true
+                        material.Parent = desc
+                        chamsMaterials[desc] = material
+                    end
+                end
+            end
+        end
+    end)
+end
+
+-- ========================= FUNÇÕES DE AJUSTES RÁPIDOS =========================
+local function setWalkSpeed(value)
+    if character and character:FindFirstChild("Humanoid") then
+        character.Humanoid.WalkSpeed = value
+    end
+end
+
+local function setJumpPower(value)
+    if character and character:FindFirstChild("Humanoid") then
+        character.Humanoid.JumpPower = value
+    end
+end
+
+local function setGravity(value)
+    workspace.Gravity = value
+end
+
+-- ========================= SISTEMA DE AUTO CLICK =========================
+local function startAutoClick()
+    if ghHub.autoClickConnection then ghHub.autoClickConnection:Disconnect() end
+    ghHub.autoClickConnection = runService.RenderStepped:Connect(function()
+        if not ghHub.autoClick then
+            if ghHub.autoClickConnection then ghHub.autoClickConnection:Disconnect() end
+            return
+        end
+        virtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+        task.wait(ghHub.clickDelay)
+        virtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+        task.wait(ghHub.clickDelay)
+    end)
+end
+
+-- ========================= SISTEMA DE FPS COUNTER =========================
+local fpsCounter = nil
+local function startFPSCounter()
+    if fpsCounter then fpsCounter:Destroy() end
+    if not ghHub.showFPS then return end
+    fpsCounter = Instance.new("ScreenGui")
+    local textLabel = Instance.new("TextLabel")
+    fpsCounter.Name = "FPSCounter"
+    fpsCounter.Parent = player.PlayerGui
+    textLabel.Size = UDim2.new(0, 100, 0, 30)
+    textLabel.Position = UDim2.new(0, 10, 0, 10)
+    textLabel.BackgroundTransparency = 1
+    textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    textLabel.TextStrokeTransparency = 0
+    textLabel.Font = Enum.Font.GothamBold
+    textLabel.TextSize = 14
+    textLabel.Parent = fpsCounter
+    local lastTime = tick()
+    local frameCount = 0
+    runService.RenderStepped:Connect(function()
+        if not ghHub.showFPS then
+            if fpsCounter then fpsCounter:Destroy() end
+            return
+        end
+        frameCount = frameCount + 1
+        local currentTime = tick()
+        if currentTime - lastTime >= 1 then
+            textLabel.Text = "FPS: " .. frameCount
+            frameCount = 0
+            lastTime = currentTime
+        end
+    end)
+end
+
+-- ========================= SISTEMA DE WATERMARK =========================
+local watermarkGui = nil
+local function startWatermark()
+    if watermarkGui then watermarkGui:Destroy() end
+    if not ghHub.watermark then return end
+    watermarkGui = Instance.new("ScreenGui")
+    local textLabel = Instance.new("TextLabel")
+    watermarkGui.Name = "Watermark"
+    watermarkGui.Parent = player.PlayerGui
+    textLabel.Size = UDim2.new(0, 200, 0, 30)
+    textLabel.Position = UDim2.new(1, -210, 0, 10)
+    textLabel.BackgroundTransparency = 1
+    textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    textLabel.TextStrokeTransparency = 0
+    textLabel.Font = Enum.Font.GothamBold
+    textLabel.TextSize = 14
+    textLabel.Text = "GH HUB | Paredão da Saudade"
+    textLabel.Parent = watermarkGui
+end
+
+-- ========================= CONFIGURAÇÕES DO DELTA =========================
+if not delta then
+    warn("Delta não detectado! O script pode não funcionar corretamente.")
+end
+
+-- Adicionar abas ao menu principal do Delta
+if delta and delta.AddTab then
+    -- Aba do Player
+    local playerTab = delta:AddTab("Player", "Configurações do personagem")
+    -- Aba de Movimento
+    local movementTab = delta:AddTab("Movement", "Controle de movimento e voo")
+    -- Aba de Visuais
+    local visualsTab = delta:AddTab("Visuals", "Melhorias gráficas e ESP")
+    -- Aba de Mundo
+    local worldTab = delta:AddTab("World", "Configurações globais do jogo")
+    -- Aba de Ajustes
+    local settingsTab = delta:AddTab("Settings", "Configurações do script")
+    
+    -- ==================== ABA DO PLAYER ====================
+    -- Infinite Jump
+    delta.Settings:AddSwitch("Infinite Jump", "Permite pular infinitamente", false, function(state)
+        ghHub.infiniteJump = state
+        if ghHub.infiniteJump then
+            humanoid:GetPropertyChangedSignal("Jump"):Connect(function()
+                if ghHub.infiniteJump then
+                    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                end
+            end)
+        end
+    end)
+    
+    -- God Mode (imortalidade)
+    delta.Settings:AddSwitch("God Mode", "Torna o jogador invencível", false, function(state)
+        if state then
+            humanoid.MaxHealth = math.huge
+            humanoid.Health = math.huge
+            humanoid.BreakJointsOnDeath = false
+        else
+            humanoid.MaxHealth = 100
+            humanoid.Health = 100
+            humanoid.BreakJointsOnDeath = true
+        end
+    end)
+    
+    -- Velocidade (Slider)
+    delta.Settings:AddSlider("Velocidade", "Ajusta a velocidade de caminhada", 16, 16, 500, function(value)
+        ghHub.speedValue = value
+        setWalkSpeed(value)
+    end)
+    
+    -- Força do Pulo
+    delta.Settings:AddSlider("Força do Pulo", "Aumenta a altura do pulo", 50, 0, 500, function(value)
+        ghHub.jumpPower = value
+        setJumpPower(value)
+    end)
+    
+    -- ==================== ABA DE MOVIMENTO ====================
+    -- Fly
+    delta.Settings:AddSwitch("Fly", "Ativa o modo de voo", false, function(state)
+        ghHub.fly = state
+        if state then
+            startFly()
+        else
+            if ghHub.flyConnection then ghHub.flyConnection:Disconnect() end
+        end
+    end)
+    
+    -- Velocidade do Voo
+    delta.Settings:AddSlider("Velocidade do Voo", "Controla a rapidez do voo", 50, 10, 500, function(value)
+        ghHub.flySpeed = value
+    end)
+    
+    -- NoClip
+    delta.Settings:AddSwitch("NoClip", "Atravessa paredes e objetos", false, function(state)
+        ghHub.noClip = state
+        if state then
+            startNoClip()
+        else
+            if ghHub.noclipConnection then ghHub.noclipConnection:Disconnect() end
+        end
+    end)
+    
+    -- ==================== ABA DE VISUAIS ====================
+    -- ESP
+    delta.Settings:AddSwitch("ESP", "Destaca outros jogadores", false, function(state)
+        ghHub.espEnabled = state
+        if state then
+            startESP()
+        else
+            if ghHub.espConnection then ghHub.espConnection:Disconnect() end
+        end
+    end)
+    
+    -- Chams
+    delta.Settings:AddSwitch("Chams", "Adiciona efeito brilhante nos inimigos", false, function(state)
+        ghHub.chamsEnabled = state
+        if state then
+            startChams()
+        else
+            if ghHub.chamsConnection then ghHub.chamsConnection:Disconnect() end
+        end
+    end)
+    
+    -- Fullbright
+    delta.Settings:AddSwitch("Fullbright", "Ilumina todo o mapa", false, function(state)
+        ghHub.fullbright = state
+        if state then
+            lighting.Brightness = 2
+            lighting.ClockTime = 12
+            lighting.FogEnd = 100000
+        else
+            lighting.Brightness = 1
+            lighting.ClockTime = 12
+            lighting.FogEnd = 100000
+        end
+    end)
+    
+    -- Zoom
+    delta.Settings:AddSwitch("Zoom", "Permite zoom na câmera", false, function(state)
+        ghHub.zoomEnabled = state
+        if state then
+            workspace.CurrentCamera.FieldOfView = ghHub.zoomValue
+        else
+            workspace.CurrentCamera.FieldOfView = 70
+        end
+    end)
+    
+    delta.Settings:AddSlider("Zoom Distance", "Controla a distância do zoom", 10, 1, 120, function(value)
+        ghHub.zoomValue = value
+        if ghHub.zoomEnabled then
+            workspace.CurrentCamera.FieldOfView = value
+        end
+    end)
+    
+    -- FOV
+    delta.Settings:AddSwitch("FOV", "Altera o campo de visão", false, function(state)
+        ghHub.fovEnabled = state
+        if state then
+            workspace.CurrentCamera.FieldOfView = ghHub.fovValue
+        else
+            workspace.CurrentCamera.FieldOfView = 70
+        end
+    end)
+    
+    delta.Settings:AddSlider("FOV Value", "Graus do campo de visão", 90, 1, 120, function(value)
+        ghHub.fovValue = value
+        if ghHub.fovEnabled then
+            workspace.CurrentCamera.FieldOfView = value
+        end
+    end)
+    
+    -- ==================== ABA DE MUNDO ====================
+    -- Gravidade
+    delta.Settings:AddSwitch("Alterar Gravidade", "Modifica a gravidade do jogo", false, function(state)
+        ghHub.gravityEnabled = state
+        if state then
+            setGravity(ghHub.gravityValue)
+        else
+            setGravity(196.2)
+        end
+    end)
+    
+    delta.Settings:AddSlider("Valor da Gravidade", "Controla a intensidade da gravidade", 196.2, -500, 500, function(value)
+        ghHub.gravityValue = value
+        if ghHub.gravityEnabled then
+            setGravity(value)
+        end
+    end)
+    
+    -- Auto Click
+    delta.Settings:AddSwitch("Auto Click", "Realiza cliques automáticos", false, function(state)
+        ghHub.autoClick = state
+        if state then
+            startAutoClick()
+        else
+            if ghHub.autoClickConnection then ghHub.autoClickConnection:Disconnect() end
+        end
+    end)
+    
+    delta.Settings:AddSlider("Delay do Click", "Intervalo entre cliques (segundos)", 0.1, 0.01, 2, function(value)
+        ghHub.clickDelay = value
+    end)
+    
+    -- Teleporte para Pontos
+    delta.Settings:AddButton("Teleport para Ponto", "Teletransporta para um ponto definido", function()
+        local point = rootPart.CFrame
+        table.insert(ghHub.teleportPoints, point)
+        delta:Notify("Ponto salvo! Use o dropdown para teleportar.")
+    end)
+    
+    -- Dropdown para pontos de teleporte
+    local teleportOptions = {"Selecione um ponto"}
+    local teleportDropdown = delta.Settings:AddDropdown("Teleportar para", "Escolha um ponto salvo", "Selecione um ponto", teleportOptions, function(selected)
+        for i, point in pairs(ghHub.teleportPoints) do
+            if selected == "Ponto " .. i then
+                rootPart.CFrame = point
+                break
+            end
+        end
+    end)
+    
+    -- Atualizar dropdown periodicamente
+    task.spawn(function()
+        while true do
+            task.wait(1)
+            local newOptions = {"Selecione um ponto"}
+            for i in pairs(ghHub.teleportPoints) do
+                table.insert(newOptions, "Ponto " .. i)
+            end
+            teleportDropdown:SetOptions(newOptions)
+        end
+    end)
+    
+    -- ==================== ABA DE AJUSTES ====================
+    -- Anti AFK
+    delta.Settings:AddSwitch("Anti AFK", "Evita ser desconectado por inatividade", false, function(state)
+        ghHub.antiAfk = state
+        if state then
+            task.spawn(startAntiAFK)
+        end
+    end)
+    
+    -- Mostrar FPS
+    delta.Settings:AddSwitch("Mostrar FPS", "Exibe contador de FPS na tela", false, function(state)
+        ghHub.showFPS = state
+        if state then
+            startFPSCounter()
+        else
+            if fpsCounter then fpsCounter:Destroy() end
+        end
+    end)
+    
+    -- Watermark
+    delta.Settings:AddSwitch("Watermark", "Exibe marca d'água na tela", true, function(state)
+        ghHub.watermark = state
+        if state then
+            startWatermark()
+        else
+            if watermarkGui then watermarkGui:Destroy() end
+        end
+    end)
+    
+    -- Salvar Configurações
+    delta.Settings:AddButton("Salvar Configurações", "Armazena as opções atuais em um arquivo", function()
+        writefile("gh_hub_settings.json", game:GetService("HttpService"):JSONEncode(ghHub))
+        delta:Notify("Configurações salvas!")
+    end)
+    
+    -- Carregar Configurações
+    delta
